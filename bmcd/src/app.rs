@@ -15,6 +15,7 @@ pub mod bmc_application;
 pub mod bmc_info;
 pub mod cooling_device;
 pub mod event_application;
+pub mod network_config;
 pub mod transfer_action;
 pub mod upgrade_worker;
 pub mod usb_gadget;

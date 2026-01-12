@@ -19,6 +19,7 @@ use crate::app::bmc_application::{BmcApplication, UsbConfig};
 use crate::app::bmc_info::{
     get_fs_stat, get_ipv4_address, get_mac_address, get_net_interfaces, get_storage_info,
 };
+use crate::app::network_config::{self, BondingMode, NetworkConfigRequest};
 use crate::app::transfer_action::InitializeTransfer;
 use crate::app::transfer_action::UpgradeCommand;
 use crate::hal::{NodeId, UsbMode, UsbRoute};
@@ -189,6 +190,8 @@ async fn api_entry(
         ("cooling", false) => get_cooling_info().await.into(),
         ("cooling", true) => set_cooling_info(bmc, query).await.into(),
         ("about", false) => get_about().await.into(),
+        ("network_config", false) => get_network_config().await.into(),
+        ("network_config", true) => set_network_config_handler(query).await.into(),
         _ => (
             StatusCode::BAD_REQUEST,
             format!("Invalid `type` parameter {}", ty),
@@ -690,6 +693,30 @@ async fn return_transfer_error(ss: web::Data<StreamingDataService>) -> impl Into
         StatusCode::INTERNAL_SERVER_ERROR,
         msg.unwrap_or("transfer canceled".to_string()),
     )
+}
+
+async fn get_network_config() -> LegacyResult<serde_json::Value> {
+    match network_config::get_network_config().await {
+        Ok(config) => Ok(serde_json::to_value(config).unwrap_or_default()),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to get network config: {}", e)).into())
+    }
+}
+
+async fn set_network_config_handler(query: Query) -> LegacyResult<()> {
+    let enabled = query.get("enabled").map(|s| s == "1" || s.to_lowercase() == "true").unwrap_or(false);
+    let mode = query.get("mode").and_then(|s| BondingMode::from_str(s)).unwrap_or_default();
+    let miimon = query.get("miimon").and_then(|s| s.parse().ok()).unwrap_or(100);
+    let config = NetworkConfigRequest { bonding_enabled: enabled, bonding_mode: mode, miimon };
+    if let Err(e) = network_config::set_network_config(config).await {
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to set network config: {}", e)).into());
+    }
+    let apply = query.get("apply").map(|s| s == "1" || s.to_lowercase() == "true").unwrap_or(false);
+    if apply {
+        if let Err(e) = network_config::apply_network_config().await {
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to apply network config: {}", e)).into());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
